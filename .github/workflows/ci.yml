@@ -164,22 +164,15 @@ jobs:
         run: sudo xcode-select -s "/Applications/Xcode_${XCODE}.app"
       - name: Restore the tools build
         uses: ./.github/actions/tools-cache
-      # The udid names the device, not a name and an OS: a hosted image can list a runtime with
-      # no device in it, and the script creates the device then. It comes before the first
-      # xcodebuild, because the script waits until the image lists the runtime.
-      - name: Prepare the simulator
+      # The simulator boots while the Release build for the device runs: that build needs no
+      # runtime, and the start does not wait for the image to list one. The udid names the device,
+      # not a name and an OS: a hosted image can list a runtime with no device in it, and devkit
+      # creates the device then.
+      - name: Start the simulator
         env:
           DEVICE: ${{ matrix.device }}
           OS: ${{ matrix.os }}
-        run: |
-          udid="$(Scripts/prepare-simulator.sh "$DEVICE" "$OS")"
-          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
-      # When a later step finds no destination, this output says what Xcode saw.
-      - name: Show what Xcode offers
-        run: |
-          xcodebuild -version
-          xcrun simctl list runtimes
-          xcodebuild -showdestinations -scheme DMCore-Package
+        run: Scripts/prepare-simulator.sh --start "$RUNNER_TEMP/sim" "$DEVICE" "$OS"
       # The tests build the simulator slices in Debug. Only this step builds the device slices,
       # and in Release, so code that only Release compiles is built too. One cell does it.
       - name: Build for the iOS device SDK
@@ -190,6 +183,18 @@ jobs:
             -destination 'generic/platform=iOS' \
             -configuration Release \
             SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
+      # The wait comes before the first step that needs the runtime, so the udid is in the
+      # environment of every later step.
+      - name: Wait for the simulator
+        run: |
+          udid="$(Scripts/prepare-simulator.sh --wait "$RUNNER_TEMP/sim" --timeout 600)"
+          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
+      # When a later step finds no destination, this output says what Xcode saw.
+      - name: Show what Xcode offers
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcodebuild -showdestinations -scheme DMCore-Package
       - name: Test
         run: |
           xcodebuild test \
@@ -233,14 +238,13 @@ jobs:
         run: sudo xcode-select -s "/Applications/Xcode_${XCODE}.app"
       - name: Restore the tools build
         uses: ./.github/actions/tools-cache
-      - name: Prepare the simulator
+      - name: Start the simulator
         env:
           DEVICE: ${{ matrix.device }}
           OS: ${{ matrix.os }}
-        run: |
-          udid="$(Scripts/prepare-simulator.sh "$DEVICE" "$OS" watchOS)"
-          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
-      # The device slices include arm64_32, where Int and pointers are 32 bits wide.
+        run: Scripts/prepare-simulator.sh --start "$RUNNER_TEMP/sim" "$DEVICE" "$OS" watchOS
+      # The device slices include arm64_32, where Int and pointers are 32 bits wide. The simulator
+      # boots meanwhile.
       - name: Build for the watchOS device SDK
         run: |
           xcodebuild build \
@@ -248,6 +252,10 @@ jobs:
             -destination 'generic/platform=watchOS' \
             -configuration Release \
             SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
+      - name: Wait for the simulator
+        run: |
+          udid="$(Scripts/prepare-simulator.sh --wait "$RUNNER_TEMP/sim" --timeout 600)"
+          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
       - name: Test
         run: |
           xcodebuild test \
