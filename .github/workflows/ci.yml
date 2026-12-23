@@ -81,11 +81,22 @@ jobs:
       - name: Check that the release workflow pins what it calls
         run: .dmdevkit/Sources/devkit/Resources/run.sh ci-changes --check-pins .github/workflows/release.yml
 
-  lint:
+  # The small checks share one macOS machine: GitHub often has none free, and a job that is not
+  # given one fails the whole run. Each check keeps the steps it had as a job of its own, in the
+  # words it had, behind its name (Lint:, API:, Docs:, Consumer:). A check runs although an earlier
+  # one failed, so one run shows every red check, and the job is red when any is. The cheapest
+  # check that fails most often comes first.
+  # The checks do not feed each other. Every check that builds gets a folder of its own under
+  # $RUNNER_TEMP, so a build that is already there is never reused by the next one: lint reads
+  # $RUNNER_TEMP/lint, docs $RUNNER_TEMP/docs, consumer $RUNNER_TEMP/consumer. The others write
+  # nothing that a later check reads: the interface check works from a temporary folder, and the
+  # consumer builds in .build/consumer, which no other check opens.
+  checks:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.light != 'skip' }}
+    # The interface text depends on the compiler: every check uses the one pinned Xcode.
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,41 +104,91 @@ jobs:
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_26.6.app
       # After Select Xcode: the key of the cache names the compiler in use, so a build made by
-      # another Xcode is not reused.
+      # another Xcode is not reused. The last step of the setup: a check starts only when it passed.
       - name: Restore the tools build
+        id: ready
         uses: ./.github/actions/tools-cache
-      - name: Lint
+      - name: "Lint: Lint"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: Scripts/lint.sh
       # A rule that never matches reports nothing, so the fixtures prove that each one fires.
-      - name: Check that the lint rules fire
+      - name: "Lint: Check that the lint rules fire"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: Scripts/check-lint-contract.sh
       # Two runs at once on one checkout must not break each other while the tool is fetched.
-      - name: Check that the lint tool is fetched safely
+      - name: "Lint: Check that the lint tool is fetched safely"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: Scripts/check-lint-tool.sh
       # The scripts that forward to devkit are code that nothing else tests: one that dropped its
       # arguments or its status would pass every other check. This step runs devkit itself and not
       # Scripts/check-wrappers.sh: that wrapper is one of the scripts checked, and one that
       # forwarded to another command would turn the step into that command and leave it green.
-      - name: Check that the wrappers forward to devkit
+      - name: "Lint: Check that the wrappers forward to devkit"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: swift run --quiet --package-path Tools devkit check-wrappers
       # The analyzer rules, unused_import among them, read the compiler invocations of a full build.
-      - name: Build the package for the analyzer
+      - name: "Lint: Build the package for the analyzer"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: |
+          mkdir -p "$RUNNER_TEMP/lint"
           xcodebuild build-for-testing \
             -scheme DMCore-Package \
             -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            > "$RUNNER_TEMP/build.log" 2>&1 \
-            || { tail -50 "$RUNNER_TEMP/build.log"; exit 1; }
-      - name: Run the analyzer rules
-        run: Scripts/lint.sh --analyze "$RUNNER_TEMP/build.log"
+            -derivedDataPath "$RUNNER_TEMP/lint/DerivedData" \
+            > "$RUNNER_TEMP/lint/build.log" 2>&1 \
+            || { tail -50 "$RUNNER_TEMP/lint/build.log"; exit 1; }
+      - name: "Lint: Run the analyzer rules"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: Scripts/lint.sh --analyze "$RUNNER_TEMP/lint/build.log"
+      - name: "API: Check the normalisation of the interface"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: Scripts/check-api.sh --self-test
+      - name: "API: Public interface against the baseline"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: Scripts/check-api.sh
+      # A broken symbol link is a warning to DocC and an error here.
+      - name: "Docs: Build the documentation"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          xcodebuild docbuild \
+            -scheme DMCore-Package \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/docs/DerivedData" \
+            OTHER_DOCC_FLAGS="--warnings-as-errors"
+      - name: "Consumer: Fixture and rejected shapes on the Mac"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: Scripts/check-consumer.sh
+      # Here DMCore is a dependency, whose warnings Xcode suppresses, and it refuses to suppress
+      # them and to treat them as errors at once. So the suppression is switched off.
+      - name: "Consumer: Fixture for the iOS Simulator"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        working-directory: Fixtures/Consumer
+        run: |
+          xcodebuild build \
+            -scheme Consumer \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/consumer/DerivedData" \
+            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
+            SWIFT_SUPPRESS_WARNINGS=NO
+      - name: "Consumer: Fixture for the watchOS Simulator"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        working-directory: Fixtures/Consumer
+        run: |
+          xcodebuild build \
+            -scheme Consumer \
+            -destination 'generic/platform=watchOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/consumer/DerivedData" \
+            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
+            SWIFT_SUPPRESS_WARNINGS=NO
 
-  # The tests on the Mac, with the coverage of the library.
+  # The tests on the Mac, with the coverage of the library, and once more under the Thread
+  # Sanitizer: an interval ends on whatever thread finishes the work. The sanitizer run shares the
+  # machine because it is short, and it runs although the first run failed.
   test:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.heavy != 'skip' }}
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -135,6 +196,7 @@ jobs:
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_26.6.app
       - name: Restore the tools build
+        id: ready
         uses: ./.github/actions/tools-cache
       - name: Test on the Mac
         run: |
@@ -156,6 +218,9 @@ jobs:
           name: coverage
           path: ${{ runner.temp }}/coverage.lcov
           retention-days: 7
+      - name: "Thread Sanitizer: Test with the Thread Sanitizer"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: swift test --sanitize=thread -Xswiftc -warnings-as-errors
 
   ios:
     needs: changes
@@ -300,92 +365,3 @@ jobs:
           name: xcresult-watchos-${{ matrix.runner }}
           path: ${{ runner.temp }}/DMCore-watchOS.xcresult
           retention-days: 7
-
-  thread-sanitizer:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.heavy != 'skip' }}
-    # An interval ends on whatever thread finishes the work. The suite runs once more under the
-    # Thread Sanitizer, on the Mac, where it is fastest.
-    runs-on: macos-26
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_26.6.app
-      - name: Test with the Thread Sanitizer
-        run: swift test --sanitize=thread -Xswiftc -warnings-as-errors
-
-  api:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.light != 'skip' }}
-    # The interface text depends on the compiler: this job uses one pinned Xcode.
-    runs-on: macos-26
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_26.6.app
-      - name: Restore the tools build
-        uses: ./.github/actions/tools-cache
-      - name: Check the normalisation of the interface
-        run: Scripts/check-api.sh --self-test
-      - name: Public interface against the baseline
-        run: Scripts/check-api.sh
-
-  docs:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.light != 'skip' }}
-    runs-on: macos-26
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_26.6.app
-      # A broken symbol link is a warning to DocC and an error here.
-      - name: Build the documentation
-        run: |
-          xcodebuild docbuild \
-            -scheme DMCore-Package \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            OTHER_DOCC_FLAGS="--warnings-as-errors"
-
-  consumer:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.light != 'skip' }}
-    runs-on: macos-26
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_26.6.app
-      - name: Consumer fixture and rejected shapes on the Mac
-        run: Scripts/check-consumer.sh
-      # Here DMCore is a dependency, whose warnings Xcode suppresses, and it refuses to suppress
-      # them and to treat them as errors at once. So the suppression is switched off.
-      - name: Consumer fixture for the iOS Simulator
-        working-directory: Fixtures/Consumer
-        run: |
-          xcodebuild build \
-            -scheme Consumer \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
-            SWIFT_SUPPRESS_WARNINGS=NO
-      - name: Consumer fixture for the watchOS Simulator
-        working-directory: Fixtures/Consumer
-        run: |
-          xcodebuild build \
-            -scheme Consumer \
-            -destination 'generic/platform=watchOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
-            SWIFT_SUPPRESS_WARNINGS=NO

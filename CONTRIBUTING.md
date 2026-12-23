@@ -61,8 +61,9 @@ errors. One script, `Scripts/check-signposts.sh`, CI does not run: see [Tests](#
 | `Scripts/ci-changes.sh --self-test` | the filter that decides which CI jobs a change needs, that every job of the workflow but the filter's own, `changes`, is in one of its groups, and that only the runs of one pull request share a concurrency group |
 
 For a pull request, or a push to `main`, that changes only documents, CI skips the jobs that build
-and test the code for each platform: `test`, `ios`, `watchos` and
-`thread-sanitizer`. For a change of `.coderabbit.yaml` alone it skips every job but the filter. A
+and test the code for each platform: `test` (which also runs the Thread Sanitizer), `ios` and
+`watchos`. The small checks, lint, the public interface, the documentation and the consumer
+fixture, are the steps of one job, `checks`, so that a run asks GitHub for few macOS machines. For a change of `.coderabbit.yaml` alone it skips every job but the filter. A
 weekly run, a manual run and a release start every job. A push to `main` is judged by its own changes: after a push whose run failed, a
 later push of documents alone can be green although the failure is still there.
 

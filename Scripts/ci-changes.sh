@@ -8,9 +8,10 @@
 #   Scripts/ci-changes.sh --self-test                 proves the decision on fixtures and the job table on ci.yml
 #
 # Two groups of jobs, each answered with run or skip:
-#   light  lint, api, docs, consumer: short. They run for every change but one to an inert file.
-#   heavy  test, ios, watchos, thread-sanitizer: they build and test the code for each
-#          platform.
+#   light  checks: lint, api, docs and consumer in one job. They run for every change but one to an
+#          inert file.
+#   heavy  test, ios, watchos: they build and test the code for each platform. The Thread
+#          Sanitizer run is a step of test.
 #
 # A change that only touches documents (*.md outside the code directories, Documentation, LICENSE)
 # skips heavy. A change that only touches an inert file (.coderabbit.yaml, which no job reads) skips
@@ -24,8 +25,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-readonly LIGHT_JOBS="lint api docs consumer"
-readonly HEAVY_JOBS="test ios watchos thread-sanitizer"
+readonly LIGHT_JOBS="checks"
+readonly HEAVY_JOBS="test ios watchos"
 
 # inert, document or code. Code is the default, and the code directories win over a *.md in them.
 classify() {
