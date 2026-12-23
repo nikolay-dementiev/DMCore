@@ -40,6 +40,28 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The release workflow calls a workflow of DMDevKit, and this job has no Swift: it reads the
+      # commit of DMDevKit that Tools pins and runs run.sh of that checkout with Bash.
+      - name: Name the revision of DMDevKit
+        id: devkit
+        run: |
+          revision="$(python3 -I -c 'import json, sys
+          pins = [pin for pin in json.load(open(sys.argv[1]))["pins"] if pin["identity"] == "dmdevkit"]
+          len(pins) == 1 or sys.exit("Tools/Package.resolved needs one dmdevkit pin")
+          print(pins[0]["state"]["revision"])' Tools/Package.resolved)"
+          case "$revision" in
+            *[!0123456789abcdef]*) echo "The DMDevKit revision is not a commit name." >&2; exit 1 ;;
+          esac
+          [ "${#revision}" -eq 40 ] || { echo "The DMDevKit revision is not a commit name." >&2; exit 1; }
+          echo "DMDevKit revision: $revision"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Check out DMDevKit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: nikolay-dementiev/DMDevKit
+          ref: ${{ steps.devkit.outputs.revision }}
+          path: .dmdevkit
+          persist-credentials: false
       - name: Check the filter
         run: Scripts/ci-changes.sh --self-test
       - name: Decide which jobs run
@@ -52,6 +74,12 @@ jobs:
         run: |
           set -o pipefail
           Scripts/ci-changes.sh "$EVENT" "$BASE" "$REF" | tee -a "$GITHUB_OUTPUT"
+      # The release workflow calls a workflow of DMDevKit. A commit that is not 40 lowercase
+      # hexadecimal characters, such as a tag or a branch, would run whatever it names at the time.
+      # This step comes after the decision: a fault here turns the job red, and the jobs still
+      # have their answer for the groups, so a failed check never skips or adds a job.
+      - name: Check that the release workflow pins what it calls
+        run: .dmdevkit/Sources/devkit/Resources/run.sh ci-changes --check-pins .github/workflows/release.yml
 
   lint:
     needs: changes
