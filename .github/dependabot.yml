@@ -4,7 +4,9 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # The workflows, and the composite actions of this repository: `/` alone reads .github/workflows
+    # and an action.yml in the root, not an action under .github/actions.
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
     # A release of an action is proposed a week after it appears, not on the day it does.
