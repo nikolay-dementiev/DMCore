@@ -54,7 +54,7 @@ errors. One script, `Scripts/check-signposts.sh`, CI does not run: see [Tests](#
 | `Scripts/check-release.sh <version>` | that the changelog, the baseline of the interface and the table of `SECURITY.md` are ready for that version |
 | `Scripts/count-tests.sh` | that a result bundle holds every test of the test files, run and passed |
 | `Scripts/export-coverage.sh` | writes the line coverage of the library from a result bundle |
-| `Scripts/prepare-simulator.sh` | finds or creates the simulator that a CI job tests on, and prints its identifier |
+| `Scripts/prepare-simulator.sh` | finds or creates the simulator that a CI job tests on, and prints its identifier; `--start <folder> <device> <os> [platform]` does that in the background, and `--wait <folder>` prints the identifier once it is ready |
 | `Scripts/check-lint-contract.sh` | that the lint rules fire: it lints the fixtures of `Fixtures/Lint` where their folder says (the root and the subfolders as files of the library, `Outside/` outside it) and compares the diagnostics of the rules named in `devkit.conf` with the ones each line expects |
 | `Scripts/check-lint-tool.sh` | that the helper which fetches SwiftLint is safe to run twice at once, with a fake archive and no network |
 | `Scripts/check-wrappers.sh` | that the scripts which `WRAPPERS` in `devkit.conf` lists forward to `devkit` faithfully: command, arguments, directory, exit status and streams |
@@ -123,8 +123,10 @@ such as the merge commit of a pull request. A commit of the merged branch is ref
 1. The newest heading of `CHANGELOG.md` is `## [<version>] - <date>`, and the table of `SECURITY.md`
    has a row for the version.
 2. `Scripts/check-release.sh <version>` passes.
-3. The maintainer pushes the tag. `.github/workflows/release.yml` checks it, runs every CI job on it
-   and drafts the GitHub release from the changelog. A person publishes the draft.
+3. The maintainer pushes the tag. `.github/workflows/release.yml` checks that `main` has been at the
+   tagged commit, checks the tag against the changelog, runs every CI job on it and checks that the tag
+   still names the commit CI tested before it drafts the GitHub release from the changelog. A person
+   publishes the draft.
 
 ## Security
 
