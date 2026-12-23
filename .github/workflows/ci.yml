@@ -62,10 +62,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Restore the tools build
-        uses: ./.github/actions/tools-cache
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_26.6.app
+      # After Select Xcode: the key of the cache names the compiler in use, so a build made by
+      # another Xcode is not reused.
+      - name: Restore the tools build
+        uses: ./.github/actions/tools-cache
       - name: Lint
         run: Scripts/lint.sh
       # A rule that never matches reports nothing, so the fixtures prove that each one fires.
@@ -102,10 +104,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Restore the tools build
-        uses: ./.github/actions/tools-cache
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_26.6.app
+      - name: Restore the tools build
+        uses: ./.github/actions/tools-cache
       - name: Test on the Mac
         run: |
           xcodebuild test \
@@ -158,10 +160,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Restore the tools build
-        uses: ./.github/actions/tools-cache
       - name: Select Xcode
         run: sudo xcode-select -s "/Applications/Xcode_${XCODE}.app"
+      - name: Restore the tools build
+        uses: ./.github/actions/tools-cache
       # The udid names the device, not a name and an OS: a hosted image can list a runtime with
       # no device in it, and the script creates the device then. It comes before the first
       # xcodebuild, because the script waits until the image lists the runtime.
@@ -227,10 +229,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Restore the tools build
-        uses: ./.github/actions/tools-cache
       - name: Select Xcode
         run: sudo xcode-select -s "/Applications/Xcode_${XCODE}.app"
+      - name: Restore the tools build
+        uses: ./.github/actions/tools-cache
       - name: Prepare the simulator
         env:
           DEVICE: ${{ matrix.device }}
@@ -289,10 +291,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Restore the tools build
-        uses: ./.github/actions/tools-cache
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_26.6.app
+      - name: Restore the tools build
+        uses: ./.github/actions/tools-cache
       - name: Check the normalisation of the interface
         run: Scripts/check-api.sh --self-test
       - name: Public interface against the baseline
