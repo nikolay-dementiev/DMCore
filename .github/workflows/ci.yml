@@ -128,6 +128,7 @@ jobs:
         run: swift run --quiet --package-path Tools devkit check-wrappers
       # The analyzer rules, unused_import among them, read the compiler invocations of a full build.
       - name: "Lint: Build the package for the analyzer"
+        id: analyzer-build
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: |
           mkdir -p "$RUNNER_TEMP/lint"
@@ -137,8 +138,9 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/lint/DerivedData" \
             > "$RUNNER_TEMP/lint/build.log" 2>&1 \
             || { tail -50 "$RUNNER_TEMP/lint/build.log"; exit 1; }
+      # The log of a build that failed is no input for the rules.
       - name: "Lint: Run the analyzer rules"
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.analyzer-build.outcome == 'success' }}
         run: Scripts/lint.sh --analyze "$RUNNER_TEMP/lint/build.log"
       - name: "API: Check the normalisation of the interface"
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
